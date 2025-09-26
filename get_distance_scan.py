@@ -50,7 +50,7 @@ class FrontDistanceNode(Node):
         self.timer = self.create_timer(self.period_sec, self.tick)
 
         self.get_logger().info(
-            f"[FrontDistanceNode] scan_topic={self.scan_topic}, out_topic={self.out_topic}, "
+            f"\n[FrontDistanceNode] scan_topic={self.scan_topic}, out_topic={self.out_topic}, \n"
             f"base_frame={self.base_frame}, front=±{self.front_deg}°, period={self.period_sec}s"
         )
 

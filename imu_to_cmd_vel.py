@@ -28,31 +28,31 @@ class SimpleYawHold(Node):
 
         # ---------------- 파라미터 ----------------
         # 토픽/주기
-        self.declare_parameter('imu_topic', '/imu/data')
-        self.declare_parameter('cmd_vel_topic', '/cmd_vel/align')
-        self.declare_parameter('control_period', 0.02)        # 50 Hz
-        self.declare_parameter('cruise_speed', 0.5)  # [m/s] 플래그 없을 때 전진 속도
+        self.declare_parameter('imu_topic', '/imu/data')            # iahrs 라이브러리로 부터 imu값을 받는 토픽
+        self.declare_parameter('cmd_vel_topic', '/cmd_vel/align')   # 속도 명령 발행
+        self.declare_parameter('control_period', 0.02)              # 50 Hz
+        self.declare_parameter('cruise_speed', 0.5)                 # [m/s] 플래그 없을 때 전진 속도
 
         # yaw 제어 (P)
         self.declare_parameter('kp', 2.0)                     # 비례 이득
         self.declare_parameter('max_ang_vel', 1.0)            # [rad/s]
-        self.declare_parameter('deadband_deg', 1.5)           # [deg] (소각 근사)
+        self.declare_parameter('deadband_deg', 1.0)           # [deg] (소각 근사) 1.5 -> 1.0으로 변경
 
         # 쿨다운
         self.declare_parameter('align_cooldown', 2.0)         # [s] 마지막 정렬 종료 후 최소 대기
 
         # 플래그 토픽 (임의 기본값)
-        self.declare_parameter('topic_stairs_up',   '/flag/stairs_up')
-        self.declare_parameter('topic_stairs_down', '/flag/stairs_down')
-        self.declare_parameter('topic_branch',      '/flag/branch')
-        self.declare_parameter('topic_wall_near',   '/flag/wall_near')
+        self.declare_parameter('topic_stairs_up',   '/flag/stairs_up')      # 정면 정렬 트리거
+        self.declare_parameter('topic_stairs_down', '/flag/stairs_down')    # 정면 정렬 트리거
+        self.declare_parameter('topic_branch',      '/flag/branch')         # 정면 정렬 트리거
+        self.declare_parameter('topic_wall_near',   '/flag/wall_near')      # 좌측 90° 회전 트리거
 
         # ---------------- 파라미터 읽기 ----------------
         gp = self.get_parameter
         self.imu_topic = gp('imu_topic').value
         self.cmd_topic = gp('cmd_vel_topic').value
         self.Ts        = float(gp('control_period').value)
-        self.v_cruise = float(gp('cruise_speed').value)
+        self.v_cruise  = float(gp('cruise_speed').value)
 
         self.kp        = float(gp('kp').value)
         self.max_w     = float(gp('max_ang_vel').value)
@@ -76,6 +76,7 @@ class SimpleYawHold(Node):
         self.last_align_end_time = -1e9    # 마지막 정렬 종료 시각
         self.prev_time = 0.0
 
+        self.align_start_delay_until = 0.0
         # ---------------- ROS I/O ----------------
         self.pub = self.create_publisher(Twist, self.cmd_topic, 10)
         self.sub_imu = self.create_subscription(Imu, self.imu_topic, self.imu_cb, qos_profile_sensor_data)
@@ -173,6 +174,8 @@ class SimpleYawHold(Node):
         # 목표 = 정면(h_ref)
         self.h_target = self.h_ref
         self.aligning = True
+        self.align_start_delay_until = self.now_sec() + 0.10
+        self.publish_stop()
         # self.get_logger().info("Trigger: straight alignment.")
 
     # /flag/wall_near → 좌측 90° 회전을 돕는 이벤트
@@ -193,6 +196,9 @@ class SimpleYawHold(Node):
         self.h_target = (math.cos(yaw_target), math.sin(yaw_target))
 
         self.aligning = True
+        # 정지 한번 + 0.10s 대기 후 회전 시작
+        self.align_start_delay_until = self.now_sec() + 0.10
+        self.publish_stop()
         # self.get_logger().info("Trigger: turn left 90°.")
 
     # ---------- 주기 제어 ----------
@@ -205,6 +211,10 @@ class SimpleYawHold(Node):
         self.prev_time = now
         if dt <= 0.0:
             dt = self.Ts
+
+        if self.aligning and self.h_target is not None and now < self.align_start_delay_until:
+            self.publish_stop()
+            return
 
         # 정렬 중이면 폐루프 P 제어 수행
         if self.aligning and self.h_target is not None:
@@ -222,10 +232,16 @@ class SimpleYawHold(Node):
 
             # P 제어 회전 명령 (부호는 기존 '반대로 돌던' 문제 해결 버전)
             w = -self.kp * sin_e
-            w = clamp(w, -self.max_w, self.max_w)
+            # 목표 근처에서는 더 낮은 회전속도 상한을 적용(부드러운 감속)
+            angle_err = abs(sin_e)                       # sin_e ~ 소각 근사의 각도오차
+            near_thresh = math.radians(15.0)             # 근거리 판정(약 15도)
+            max_w_near = min(self.max_w, 0.35)           # 근거리 최대 회전속도(예: 0.35 rad/s)
+            curr_max_w = max_w_near if angle_err < near_thresh else self.max_w
+            w = clamp(w, -curr_max_w, curr_max_w)
+
             t = Twist()
             t.angular.z = w
-            t.linear.x = 0.0
+            t.linear.x = 0.0   # ★ 중요: 정렬(또는 90° 회전) 중엔 전진하지 않음
             self.pub.publish(t)
             return
 

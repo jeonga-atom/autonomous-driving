@@ -23,22 +23,22 @@ class MainRun(Node):
         super().__init__('main_run')
 
         # ---------------- 파라미터 ----------------
-        # 토픽 이름
+        #=============== 구독하는 토픽 이름 ===============
         self.declare_parameter('front_distance_topic', '/perception/front_distance') # get_distance_scan 벽의 거리를 받는 토픽
         self.declare_parameter('imu_topic', '/imu/data') # iahrs 라이브러리로 부터 imu값을 받는 토픽
 
         # 벽 임계/쿨다운
-        self.declare_parameter('wall_threshold_m', 1.5)  # 정면 거리가 1.5 m 이하이면 "벽이 가까이 있다"라고 판정
-        self.declare_parameter('wall_cooldown_s', 1.0)    # 벽 플래그 쿨다운, 한번 /flag/wall_near를 발행하면 최소 1초는 또 안 보냄
+        self.declare_parameter('wall_threshold_m', 0.5)  # 정면 거리가 1.5 m 이하이면 "벽이 가까이 있다"라고 판정
+        self.declare_parameter('wall_cooldown_s', 2.0)    # 벽 플래그 쿨다운, 한번 /flag/wall_near를 발행하면 최소 1초는 또 안 보냄
 
         # 피치 기반 계단 판단 파라미터
         # (fz≈sin(pitch)를 사용: 진입/이탈 임계는 '도'로 지정)
         self.declare_parameter('pitch_enter_deg', 5.0)    # 이 값 이상이면 경사 진입(경사 판단)
-        self.declare_parameter('pitch_flat_deg', 2.0)     # 이 값 이하로 내려오면 평지(경사 판단 해제)
+        self.declare_parameter('pitch_flat_deg', 1.0)     # 이 값 이하로 내려오면 평지(경사 판단 해제)
         self.declare_parameter('flat_hold_sec', 0.4)      # 평지 후보 유지 시간(s, 이 시간 이상이면 안정화로 간주)
         self.declare_parameter('stairs_cooldown_s', 2.0)  # 정렬 트리거 쿨다운, 계단 정렬 신호를 한번 보냈으면 최소 2초는 또 안 보냄
 
-        # imu_to_cmd_vel로 보낼 출력 플래그 토픽
+        #============= imu_to_cmd_vel로 보낼 출력 플래그 토픽 ==============
         self.declare_parameter('topic_flag_wall', '/flag/wall_near')            # 벽 근접 초픽 
         self.declare_parameter('topic_flag_stairs_up', '/flag/stairs_up')       # 오르막 플래그 토픽
         self.declare_parameter('topic_flag_stairs_down', '/flag/stairs_down')   # 내리막 플래그 토픽
@@ -89,10 +89,10 @@ class MainRun(Node):
         self.pub_sdown = self.create_publisher(Empty, self.topic_flag_stairs_down, qos_flag)
 
         self.get_logger().info(
-            f"[main_run] front:{self.front_distance_topic} imu:{self.imu_topic} "
-            f"→ flags: wall={self.topic_flag_wall}, up={self.topic_flag_stairs_up}, down={self.topic_flag_stairs_down} | "
-            f"wall_th={self.wall_th_m}m, cooldown(wall/stairs)={self.wall_cooldown}/{self.stairs_cooldown}s | "
-            f"pitch enter/flat={math.degrees(self.pitch_enter):.1f}/{math.degrees(self.pitch_flat):.1f}°, flat_hold={self.flat_hold_s}s"
+            f"\n[main_run] front:{self.front_distance_topic} imu:{self.imu_topic} \n"
+            f"→ flags: wall={self.topic_flag_wall}, up={self.topic_flag_stairs_up}, down={self.topic_flag_stairs_down} |\n "
+            f"wall_th={self.wall_th_m}m, cooldown(wall/stairs)={self.wall_cooldown}/{self.stairs_cooldown}s | \n"
+            f"pitch enter/flat={math.degrees(self.pitch_enter):.1f}°/{math.degrees(self.pitch_flat):.1f}°, flat_hold={self.flat_hold_s}s"
         )
 
     # ---------------- 유틸 ----------------
@@ -144,14 +144,14 @@ class MainRun(Node):
         self.fz_now = fz
         # fz ≈ sin(pitch)로 가정 (롤이 과도하지 않을 때 유효)
         self.pitch_now = math.asin(clamp(fz, -1.0, 1.0))
-        self.have_att = True
+        self.have_att = True # have_att는 유효한 자세를 받은 적 있는지 여부
 
         abs_pitch = abs(self.pitch_now)
         now = self.now_sec()
 
         # (1) 경사 진입 감지
         if not self.saw_incline and abs_pitch >= self.pitch_enter:
-            self.saw_incline = True
+            self.saw_incline = True # saw_incline 경사구간을 밟은적 있는지 여부
             self.incline_sign = 1 if self.pitch_now > 0.0 else -1 # +1 오르막, -1 내리막으로 저장
             self.on_flat_since = None # 평지 후보 타이머 리셋
             # self.get_logger().info(f"[STAIRS] incline detected sign={self.incline_sign:+d}, pitch={math.degrees(self.pitch_now):.1f}°")
